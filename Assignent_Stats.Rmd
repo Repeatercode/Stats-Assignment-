@@ -1,0 +1,379 @@
+---
+title: "Blood Glucose Level Analysis"
+author: "Sajan Tamang"
+date: "2025-12-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning=FALSE, message=FALSE)
+```
+
+```{r load libraries}
+# Load required libraries
+
+library(ggplot2)
+library(rsample)
+library(matlib)
+library(gridExtra)
+library(corrplot)
+
+```
+
+```{r load and inspect data}
+#load data 
+data_df <- read.csv("dataset.csv")
+head(data_df)
+
+# Summary to check missing values and general stats
+
+summary(data_df)
+
+```
+
+
+```{r fix column name}
+# Rename target variable
+
+colnames(data_df)[7] <- "bg_plus_1"
+colnames(data_df)  # check column names
+
+```
+
+
+```{r handle missing values}
+preds <- c("bg_mean", "insulin_sum", "carbs_sum",
+"hr_mean", "steps_sum", "cals_sum")
+
+# Missing values before imputation
+
+cat("Missing values before imputation:\n")
+sapply(data_df[preds], function(x) sum(is.na(x)))
+
+# Median imputation for predictors
+
+for (p in preds) {
+if (any(is.na(data_df[[p]]))) {
+med_val <- median(data_df[[p]], na.rm = TRUE)
+data_df[[p]][is.na(data_df[[p]])] <- med_val
+cat(p, "imputed with median:", round(med_val,2), "\n")
+}
+}
+
+# Verify
+
+cat("\nMissing values after imputation:\n")
+sapply(data_df[preds], function(x) sum(is.na(x)))
+
+```
+
+```{r Time series plot}
+# Create a pseudo time index
+
+data_df$time_index <- seq_len(nrow(data_df))
+data_df <- data_df[order(data_df$time_index), ]
+
+plot_list <- list()
+
+# Target variable plot
+
+p0 <- ggplot(data_df, aes(x = time_index, y = bg_plus_1)) +
+geom_line(color="blue") +
+labs(title="Time Series of BG +1:00", x="Time Index", y="BG +1:00") +
+theme_minimal()
+plot_list[[1]] <- p0
+print(p0)
+
+# Predictor variables
+
+plot_index <- 2
+for (p in preds) {
+p_plot <- ggplot(data_df, aes(x = time_index, y = .data[[p]])) +
+geom_line(color="darkgreen") +
+labs(title = paste("Time Series of", p), x="Time Index", y=p) +
+theme_minimal()
+
+plot_list[[plot_index]] <- p_plot
+plot_index <- plot_index + 1
+print(p_plot)
+}
+
+# Arrange plots in 2 columns
+
+grid.arrange(grobs = plot_list, ncol=2)
+
+```
+
+```{r Distribution plot}
+# Predictor distributions
+for (p in preds) {
+  p_plot <- ggplot(data_df, aes(x=.data[[p]])) +
+    geom_histogram(aes(y=..density..), bins=30, fill="lightblue", color="black") +
+    geom_density(color="red", size=1.2) +  # density curve
+    labs(title=paste("Distribution of", p), x=p, y="Density") +
+    theme_minimal()
+  
+  print(p_plot)
+}
+
+# Target distribution
+ggplot(data_df, aes(x=bg_plus_1)) +
+  geom_histogram(aes(y=..density..), bins=30, fill="lightblue", color="black") +
+  geom_density(color="red", size=1.2) +
+  labs(title="Distribution of BG +1:00", x="BG +1:00", y="Density") +
+  theme_minimal()
+```
+
+```{r correlation matrix}
+numeric_vars <- data_df[, c("bg_plus_1", preds)]
+cor_matrix <- cor(numeric_vars, use="complete.obs")
+print(round(cor_matrix,2))
+
+
+col_palette <- colorRampPalette(c("blue", "white", "red"))(200)
+corrplot(cor_matrix,
+         method="color",
+         type="upper",
+         addCoef.col="black",
+         tl.col="black",
+         tl.srt=90,      # rotate labels 45°
+         tl.cex=0.7,     # smaller labels
+         number.cex=0.8,
+         title="Correlation Matrix",
+         col=col_palette)
+
+```
+
+```{r scatterplot}
+# Predictors vs target
+
+for (p in preds) {
+p_plot <- ggplot(data_df, aes_string(x=p, y="bg_plus_1")) +
+geom_point(color="darkblue", alpha=0.6, size=1.5) +
+geom_smooth(method="lm", se=TRUE, color="red") +
+labs(title=paste(p, "vs BG +1:00"), x=p, y="BG +1:00") +
+theme_minimal()
+print(p_plot)
+}
+
+# Predictors vs each other (multicollinearity check)
+
+pred_combinations <- combn(preds, 2, simplify=FALSE)
+for (pair in pred_combinations) {
+x_var <- pair[1]; y_var <- pair[2]
+p_plot <- ggplot(data_df, aes_string(x=x_var, y=y_var)) +
+geom_point(alpha=0.5, color="darkgreen") +
+geom_smooth(method="lm", se=FALSE, color="red", linetype="dashed") +
+labs(title=paste(x_var, "vs", y_var), x=x_var, y=y_var) +
+theme_minimal()
+print(p_plot)
+}
+
+
+```
+
+
+```{r model fitiing}
+stopifnot(ncol(data_df) == 8)
+colnames(data_df) <- c("x1","x2","x3","x4","x5","x6","y","time_index")
+
+# Polynomial regression models
+
+models <- list(
+lm(y ~ I(x1^3) + I(x2^2) + I(x3^2) + x4 + x5 + x6, data=data_df),
+lm(y ~ I(x1^2) + I(x2^2) + I(x3^3) + x4 + x5 + x6, data=data_df),
+lm(y ~ x1 + x2 + x3 + I(x4^2) + x5 + I(x6^2), data=data_df),
+lm(y ~ I(x1^2) + I(x2^2) + I(x3^2) + I(x4^2) + I(x5^2) + I(x6^2), data=data_df),
+lm(y ~ x1 + x2 + x3 + x4 + x5 + x6 + I(x1*x2) + I(x3*x4) + I(x2*x6), data=data_df)
+)
+
+# Display coefficients
+# Create a coefficient table
+coef_table <- lapply(seq_along(models), function(i) {
+  data.frame(
+    Model = paste0("Model ", i),
+    Term = names(coef(models[[i]])),
+    Coefficient = coef(models[[i]])
+  )
+})
+
+coef_table <- do.call(rbind, coef_table)
+
+# Display nicely
+print(coef_table)
+
+
+
+```
+
+```{r model comparsion}
+calc_metrics <- function(mod, data) {
+rss <- sum(residuals(mod)^2)
+n <- nrow(data)
+s2 <- rss / n
+ll <- -n/2 * (log(2*pi*s2) + 1)
+
+c(Parameters=length(coef(mod)), RSS=rss, LogLik=ll, AIC=AIC(mod), BIC=BIC(mod))
+}
+
+results <- as.data.frame(t(sapply(models, calc_metrics, data=data_df)))
+results$Model <- paste0("Model ", seq_len(nrow(results)))
+results <- results[, c("Model", names(results)[1:5])]
+print(results)
+
+best_aic <- which.min(results$AIC)
+best_bic <- which.min(results$BIC)
+cat("\nBest by AIC: Model", best_aic)
+cat("\nBest by BIC: Model", best_bic, "\n")
+
+best_model <- models[[best_aic]]
+
+
+```
+
+```{r residual diagnostics}
+# Q-Q plots
+
+par(mfrow=c(1,1))
+for (i in seq_along(models)) {
+qqnorm(residuals(models[[i]]), main=paste("Q-Q Plot: Model", i))
+qqline(residuals(models[[i]]), col="red")
+}
+
+
+# Full diagnostics for best model
+
+
+
+# Shapiro-Wilk normality test
+
+shapiro_test <- shapiro.test(sample(residuals(best_model), min(5000, length(residuals(best_model)))))
+cat("Shapiro-Wilk p-value:", shapiro_test$p.value, "\n")
+
+
+
+
+
+
+```
+
+```{r Train-Test Split and Evaluation}
+set.seed(42)
+idx <- sample(seq_len(nrow(data_df)), 0.7*nrow(data_df))
+train <- data_df[idx, ]; test <- data_df[-idx, ]
+
+final_model <- lm(formula(best_model), data=train)
+summary(final_model)
+
+# Predict on test set
+
+pred <- predict(final_model, test, interval="confidence")
+rmse <- sqrt(mean((test$y - pred[,1])^2))
+r2 <- 1 - sum((test$y - pred[,1])^2)/sum((test$y - mean(test$y))^2)
+
+cat("\nTest Set Performance:\n")
+cat("RMSE:", round(rmse,4), "\nR²:", round(r2,4), "\n")
+
+```
+
+```{r prediction plot}
+
+# Plot predictions with confidence intervals
+n <- min(100, nrow(test))
+plot(test$y[1:n], pch=19, col="black",
+ylim=range(test$y[1:n], pred[1:n,]),
+ylab="BG +1:00", xlab="Test Sample",
+main="Prediction with 95% CI")
+lines(pred[1:n,"fit"], col="red", lwd=2)
+lines(pred[1:n,"lwr"], col="blue", lty=2)
+lines(pred[1:n,"upr"], col="blue", lty=2)
+legend("topright", legend=c("Actual", "Predicted", "95% CI"),
+col=c("black","red","blue"), pch=c(19,NA,NA), lty=c(NA,1,2), lwd=c(NA,2,1))
+
+```
+
+```{r ABC}
+cat("=== ABC Analysis ===\n")
+
+beta_hat <- coef(best_model)
+beta_no_int <- beta_hat[-1]
+
+# Two largest absolute coefficients
+
+top2 <- names(sort(abs(beta_no_int), decreasing=TRUE))[1:2]
+top2
+
+```
+
+```{r define range}
+# Prior ranges (±20%)
+
+prior_range <- 0.2
+prior <- list(
+b1=c(beta_hat[top2[1]]*(1-prior_range), beta_hat[top2[1]]*(1+prior_range)),
+b2=c(beta_hat[top2[2]]*(1-prior_range), beta_hat[top2[2]]*(1+prior_range))
+)
+
+```
+
+```{r ABC rejection}
+set.seed(123)
+N <- 10000
+epsilon <- 1.05*sum(residuals(best_model)^2)
+X <- model.matrix(best_model)
+y <- data_df$y
+
+accepted <- matrix(NA, nrow=N, ncol=2)
+colnames(accepted) <- top2
+count <- 0
+
+for (i in 1:N) {
+beta_prop <- beta_hat
+beta_prop[top2[1]] <- runif(1, prior$b1[1], prior$b1[2])
+beta_prop[top2[2]] <- runif(1, prior$b2[1], prior$b2[2])
+
+y_sim <- X %*% beta_prop
+dist <- sum((y - y_sim)^2)
+
+if(dist < epsilon) {
+count <- count + 1
+accepted[count, ] <- beta_prop[top2]
+}
+}
+
+posterior <- accepted[1:count, ]
+cat("Accepted samples:", count, "\n")
+cat("Acceptance rate:", round(count/N*100,2), "%\n")
+
+```
+
+```{r Posterior Summary and Plots}
+# Posterior summary
+
+apply(posterior, 2, function(x) c(mean=mean(x), sd=sd(x)))
+
+# Histograms and joint plot
+
+par(mfrow=c(1,2))
+hist(posterior[,1], breaks=30, prob=TRUE,
+main=paste("Posterior of", top2[1]),
+xlab=top2[1])
+lines(density(posterior[,1]), col="blue", lwd=2)
+abline(v=beta_hat[top2[1]], col="red", lwd=2)
+
+hist(posterior[,2], breaks=30, prob=TRUE,
+main=paste("Posterior of", top2[2]),
+xlab=top2[2])
+lines(density(posterior[,2]), col="blue", lwd=2)
+abline(v=beta_hat[top2[2]], col="red", lwd=2)
+
+par(mfrow=c(1,1))
+plot(posterior[,1], posterior[,2], pch=19, cex=0.4,
+xlab=top2[1], ylab=top2[2],
+main="Joint Posterior Distribution")
+
+
+# task end............
+
+```
+
